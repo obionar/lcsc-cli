@@ -1,0 +1,29 @@
+{
+  "code": 200,
+  "result": {
+    "totalCount": 2,
+    "exactMatchResult": [
+      {
+        "productCode": "C6186",
+        "productModel": "AMS1117-3.3",
+        "productIntroEn": "Synthetic regulator fixture",
+        "brandNameEn": "Advanced Monolithic Systems",
+        "encapStandard": "SOT-223",
+        "catalogName": "Linear Voltage Regulators",
+        "stockNumber": 700000,
+        "minBuyNumber": 5,
+        "productPriceList": [
+          {"ladder": 50, "usdPrice": 0.158},
+          {"ladder": 5, "usdPrice": 0.2039}
+        ]
+      },
+      {
+        "productCode": "C347222",
+        "productModel": "AMS1117-3.3-ALT",
+        "stockNumber": 250,
+        "minBuyNumber": 1,
+        "productPriceList": []
+      }
+    ]
+  }
+}
