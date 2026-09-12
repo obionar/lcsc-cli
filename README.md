@@ -21,6 +21,17 @@ Python 3.10+ standard library only — no pip, no venv, no dependencies.
 
 ```bash
 git clone https://github.com/obionar/lcsc-cli.git
+cd lcsc-cli && ./install.sh
+```
+
+This installs the CLI to `~/.local/bin`. To also install the bundled
+agent skill (`skill/lcsc-cli/SKILL.md`, AgentSkills-compatible), pass your
+agent's skills dir explicitly: `./install.sh --skill-dir ~/.claude/skills`
+— skills are never auto-installed into every agent found; each agent
+integrates the skill itself when you ask it to. `--uninstall` removes
+both. Manual CLI-only alternative:
+
+```bash
 cp lcsc-cli/lcsc-cli ~/.local/bin/
 chmod +x ~/.local/bin/lcsc-cli
 ```

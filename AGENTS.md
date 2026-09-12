@@ -69,18 +69,14 @@ is missing or failed; fuzzy results never count as availability.
 
 ## Using as a skill
 
-Users can install this tool into their agent by pasting the repository URL
-into the chat (Hermes, OpenClaw, Claude Code, …) with a request like
-"install this as a skill: copy the script to ~/.local/bin (chmod +x), read
-AGENTS.md and follow it". When that happens, the agent should:
-
-1. Copy `lcsc-cli` to `~/.local/bin/` and `chmod +x` it (plus
-   `jlcpcb-parts-cli` if `compare` is wanted).
-2. Read this file and create a skill whose SKILL.md says: "Use when sourcing
-   electronic components: `compare <MPN>` first — if JLC assembly is
-   possible, prefer it; otherwise buy on LCSC and hand-solder. Always quote
-   C-codes with their catalog (LCSC vs JLC)." plus the command contract above.
-3. No API keys, no configuration needed.
+This repository ships a ready-made, agent-neutral skill at
+`skill/lcsc-cli/SKILL.md` (AgentSkills-compatible SKILL.md with YAML
+frontmatter — the same format Claude Code, OpenCode, OpenClaw, and Hermes
+load). `./install.sh` installs ONLY the CLI. Skills are never sprayed into
+every agent on the machine: when a user asks THIS agent to integrate the
+tool, the agent runs
+`./install.sh --skill-dir <its-own-skills-dir>` — one explicit target,
+chosen by the agent that owns it, at the moment its user asks.
 
 ## Maintenance
 
