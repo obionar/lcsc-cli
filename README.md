@@ -78,12 +78,16 @@ from 1 through 50.
 lcsc-cli search W25Q128JVSIQ
 lcsc-cli compare CH32V003J4M6
 lcsc-cli --json search AMS1117-3.3 | jq '.[0].code'
+lcsc-cli search "10k resistor"   # generic keyword → shows matching categories + counts
 ```
 
 ### Tips
 
 - **Use the full MPN.** Ambiguous keywords (e.g. `W25Q128`) return category
-  suggestions, not products; `W25Q128JVSIQ` returns the parts.
+  suggestions, not products; `W25Q128JVSIQ` returns the parts. Generic
+  keywords now print the matching LCSC categories with product counts and a
+  refine hint instead of a bare "No results." (in `--json` mode:
+  `{"keyword", "total", "parts": [], "suggestions"}`).
 - LCSC stock = what you can buy and solder yourself. JLC stock = what their
   machines can place. Not interchangeable — `compare` labels them clearly.
 

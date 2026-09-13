@@ -323,6 +323,51 @@ class TestCommands(unittest.TestCase):
         with self.assertRaises(SystemExit):
             client.main(["search", "part", "-n", "51"])
 
+    def test_generic_keyword_shows_category_hints(self):
+        fake = {"total": 9674, "list": [], "suggestions": [
+            {"category": "Chip Resistor - Surface Mount", "products": 4747},
+        ]}
+        with (
+            mock.patch.object(client, "_request", return_value=fake),
+            mock.patch("sys.stdout", new_callable=StringIO) as out,
+        ):
+            result = client.main(["search", "10k resistor"])
+
+        self.assertEqual(result, 0)
+        text = out.getvalue()
+        self.assertIn("no exact match", text)
+        self.assertIn("Chip Resistor - Surface Mount", text)
+        self.assertIn("4,747", text)
+
+    def test_generic_keyword_json_carries_suggestions(self):
+        fake = {"total": 9674, "list": [], "suggestions": [
+            {"category": "Resistors", "products": 10},
+        ]}
+        with (
+            mock.patch.object(client, "_request", return_value=fake),
+            mock.patch("sys.stdout", new_callable=StringIO) as out,
+        ):
+            result = client.main(["--json", "search", "10k"])
+
+        self.assertEqual(result, 0)
+        payload = json.loads(out.getvalue())
+        self.assertEqual(payload["parts"], [])
+        self.assertEqual(payload["suggestions"][0]["category"], "Resistors")
+
+    def test_exact_keyword_json_stays_plain_array(self):
+        fake = {"total": 1, "list": raw_list("search_ams1117.json")[:1],
+                "suggestions": []}
+        with (
+            mock.patch.object(client, "_request", return_value=fake),
+            mock.patch("sys.stdout", new_callable=StringIO) as out,
+        ):
+            result = client.main(["--json", "search", "AMS1117-3.3", "-n", "1"])
+
+        self.assertEqual(result, 0)
+        payload = json.loads(out.getvalue())
+        self.assertIsInstance(payload, list)
+        self.assertTrue(payload)
+
 
 if __name__ == "__main__":
     unittest.main()

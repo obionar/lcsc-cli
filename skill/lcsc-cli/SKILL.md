@@ -2,7 +2,7 @@
 name: lcsc-cli
 description: LCSC.com component search plus JLC-vs-LCSC availability compare for hand-solder sourcing.
 license: GPL-3.0-only
-tool-version: 1.1.0
+tool-version: 1.2.0
 ---
 
 # lcsc-cli — LCSC component search from the terminal
@@ -57,6 +57,13 @@ lcsc-cli [--json] check [--timeout S]
 "lcsc_manual": {"total", "best"}}`. `available` is `null` when the companion
 is missing or failed; fuzzy results never count as availability.
 
+**Generic keywords** (e.g. `10k resistor`): the LCSC API answers broad terms
+with category suggestions, not parts. Text mode then prints the matching
+categories with product counts and a refine hint; `--json` emits
+`{"keyword", "total", "parts": [], "suggestions": [{"category",
+"products"}]}` instead of a bare empty array. Exact keywords keep the plain
+part-array contract in both modes.
+
 ## Semantics an agent must respect
 
 - **Use full MPNs.** Ambiguous keywords return category suggestions, not
@@ -77,7 +84,7 @@ is missing or failed; fuzzy results never count as availability.
 
 ## Version check
 
-This skill documents `lcsc-cli` **1.1.0** (`tool-version` above). Before
+This skill documents `lcsc-cli` **1.2.0** (`tool-version` above). Before
 relying on the command contract, run `lcsc-cli --version`:
 
 - **Match** → proceed.

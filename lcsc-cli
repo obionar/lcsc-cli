@@ -28,7 +28,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 API_URL = "https://wmsc.lcsc.com/ftps/wm/search/v3/global"
 
@@ -203,7 +203,24 @@ def _request_once(body: dict[str, Any], timeout: float) -> dict[str, Any]:
     except (TypeError, ValueError):
         _warn(f"non-numeric totalCount {total!r}")
         total = len(items)
-    return {"total": max(total, 0), "list": items}
+    suggestions = []
+    top = result.get("topResults")
+    if isinstance(top, list):
+        for entry in top:
+            if not isinstance(entry, dict):
+                continue
+            name = _text(entry.get("catalogNameEn"))
+            n = entry.get("productNum")
+            try:
+                n = int(n) if n is not None else None
+            except (TypeError, ValueError):
+                n = None
+            if name:
+                suggestions.append(
+                    {"category": name, "products": n} if n is not None
+                    else {"category": name}
+                )
+    return {"total": max(total, 0), "list": items, "suggestions": suggestions}
 
 
 def _request(body: dict[str, Any], timeout: float = 30.0) -> dict[str, Any]:
@@ -220,7 +237,12 @@ def _request(body: dict[str, Any], timeout: float = 30.0) -> dict[str, Any]:
 
 def search(keyword: str, *, page_size: int = 20, page: int = 1,
            timeout: float = 30.0) -> tuple[int, list[dict[str, Any]]]:
-    """One query. Returns (total, normalized parts)."""
+    """One query. Returns (total, normalized parts).
+
+    Note: for generic keywords (e.g. "10k resistor") the LCSC API returns
+    category suggestions instead of products; use search_with_hints() to
+    also receive them.
+    """
     if page_size <= 0 or page <= 0 or timeout <= 0:
         raise ValueError("page_size, page, and timeout must be greater than zero")
     res = _request(
@@ -229,6 +251,26 @@ def search(keyword: str, *, page_size: int = 20, page: int = 1,
         timeout=timeout,
     )
     return res["total"], [normalize(p) for p in res["list"]]
+
+
+def search_with_hints(keyword: str, *, page_size: int = 20, page: int = 1,
+                      timeout: float = 30.0) -> dict[str, Any]:
+    """Like search(), but also returns category suggestions for generic keywords.
+
+    Returns {"total": int, "parts": [...], "suggestions": [...]} where
+    suggestions is non-empty exactly when the API answered a generic keyword
+    with categories instead of products.
+    """
+    if page_size <= 0 or page <= 0 or timeout <= 0:
+        raise ValueError("page_size, page, and timeout must be greater than zero")
+    res = _request(
+        {"keyword": keyword, "currentPage": page,
+         "pageSize": min(page_size, 50)},
+        timeout=timeout,
+    )
+    return {"total": res["total"],
+            "parts": [normalize(p) for p in res["list"]],
+            "suggestions": res.get("suggestions", [])}
 
 
 def sort_key(part: dict[str, Any]):
@@ -335,11 +377,39 @@ def print_parts(parts: list[dict], as_json: bool) -> None:
 
 
 def cmd_search(args: argparse.Namespace) -> int:
-    total, parts = search(args.keyword, page_size=min(max(args.limit, 10), 50))
+    res = search_with_hints(args.keyword,
+                            page_size=min(max(args.limit, 10), 50))
+    total, parts, suggestions = res["total"], res["parts"], res["suggestions"]
     if args.min_stock:
         parts = [p for p in parts if p["stock"] >= args.min_stock]
     parts.sort(key=sort_key)
     parts = parts[: args.limit]
+    if args.json:
+        # Backward-compatible: a plain part array when there are parts
+        # (contract documented in SKILL.md/README). Only the empty +
+        # generic-keyword case emits an object carrying suggestions.
+        if parts or not suggestions:
+            print(json.dumps(parts, indent=2, ensure_ascii=False))
+        else:
+            print(json.dumps({
+                "keyword": args.keyword,
+                "total": total,
+                "parts": [],
+                "suggestions": suggestions,
+            }, indent=2, ensure_ascii=False))
+        return 0
+    if not parts and suggestions:
+        print(f"LCSC total: {total:,} — no exact match for "
+              f"{args.keyword!r} (generic keyword).")
+        print("The search API returns categories instead of parts for broad "
+              "terms.\nMatching categories:")
+        for s in suggestions[:6]:
+            n = s.get("products")
+            print(f"  - {s['category']}"
+                  + (f" ({n:,} products)" if isinstance(n, int) else ""))
+        print("Refine with a specific MPN or value+package "
+              "(e.g. 'LM358', '0603 10kOhm 1%').")
+        return 0
     if not args.json:
         print(f"LCSC total: {total}")
     print_parts(parts, args.json)
