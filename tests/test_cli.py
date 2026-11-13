@@ -324,9 +324,13 @@ class TestCommands(unittest.TestCase):
             client.main(["search", "part", "-n", "51"])
 
     def test_generic_keyword_shows_category_hints(self):
-        fake = {"total": 9674, "list": [], "suggestions": [
-            {"category": "Chip Resistor - Surface Mount", "products": 4747},
-        ]}
+        fake = {
+            "total": 9674,
+            "list": [],
+            "suggestions": [
+                {"category": "Chip Resistor - Surface Mount", "products": 4747},
+            ],
+        }
         with (
             mock.patch.object(client, "_request", return_value=fake),
             mock.patch("sys.stdout", new_callable=StringIO) as out,
@@ -340,9 +344,13 @@ class TestCommands(unittest.TestCase):
         self.assertIn("4,747", text)
 
     def test_generic_keyword_json_carries_suggestions(self):
-        fake = {"total": 9674, "list": [], "suggestions": [
-            {"category": "Resistors", "products": 10},
-        ]}
+        fake = {
+            "total": 9674,
+            "list": [],
+            "suggestions": [
+                {"category": "Resistors", "products": 10},
+            ],
+        }
         with (
             mock.patch.object(client, "_request", return_value=fake),
             mock.patch("sys.stdout", new_callable=StringIO) as out,
@@ -355,8 +363,11 @@ class TestCommands(unittest.TestCase):
         self.assertEqual(payload["suggestions"][0]["category"], "Resistors")
 
     def test_exact_keyword_json_stays_plain_array(self):
-        fake = {"total": 1, "list": raw_list("search_ams1117.json")[:1],
-                "suggestions": []}
+        fake = {
+            "total": 1,
+            "list": raw_list("search_ams1117.json")[:1],
+            "suggestions": [],
+        }
         with (
             mock.patch.object(client, "_request", return_value=fake),
             mock.patch("sys.stdout", new_callable=StringIO) as out,

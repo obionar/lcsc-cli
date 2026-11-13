@@ -89,24 +89,24 @@ relying on the command contract, run `lcsc-cli --version`:
 
 - **Match** → proceed.
 - **Mismatch** → skill and tool have drifted apart; the command contract
-  above may be wrong. Refresh both from the source before continuing:
-  ```bash
-  git -C <your-clone-dir> pull && ./install.sh
-  # no clone yet? git clone https://github.com/obionar/lcsc-cli.git && cd lcsc-cli && ./install.sh
-  ```
-  Then re-run `--version` and reload this skill if it changed. Do not guess
-  how an unknown version behaves — old flags may be gone or renamed.
+  above may be wrong. Pull the source clone, copy its root `lcsc-cli` over the
+  installed executable, and copy `skill/lcsc-cli/SKILL.md` over this skill.
+  Then re-run `--version` and reload this skill. Do not guess how an unknown
+  version behaves — old flags may be gone or renamed.
 
-## Install
+## Install or update
 
-```bash
-git clone https://github.com/obionar/lcsc-cli.git
-cd lcsc-cli && ./install.sh --skill-dir ~/.your-agent/skills
-```
+When the user asks you to download and integrate the tool, clone
+`https://github.com/obionar/lcsc-cli.git` and copy these two artifacts:
 
-`./install.sh` alone installs only the CLI; the skill goes into ONE
-explicitly passed skills dir — the agent integrating this tool passes its
-own (e.g. `~/.claude/skills`, `~/.hermes/skills`).
+- `lcsc-cli` → the user's chosen bin directory, default
+  `~/.local/bin/lcsc-cli`; make it executable.
+- `skill/lcsc-cli/SKILL.md` →
+  `~/.agents/skills/lcsc-cli/SKILL.md`; create the directory first.
+
+All functional code is in the single root executable. Do not duplicate it into
+the skill, auto-detect agents, or write into other agent skill directories.
+Repeat the same copies to update. Verify with `<chosen-bin>/lcsc-cli --version`.
 
 `compare` additionally needs the companion tool
 [jlcpcb-parts-cli](https://github.com/obionar/jlcpcb-parts-cli) on PATH.
