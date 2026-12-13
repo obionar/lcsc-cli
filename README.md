@@ -40,22 +40,41 @@ Set `BIN_DIR` to another `PATH` directory if desired. To update, pull and repeat
 
 `--json` is global and goes before the subcommand. LCSC returns at most 50 records per search page, so `search -n` accepts 1–50.
 
+### JSON output
+
+Every JSON command returns the unified envelope:
+
+```json
+{
+  "command": "search",
+  "count": 47,
+  "returned": 10,
+  "items": [],
+  "next": null,
+  "meta": {"keyword": "AMS1117-3.3", "suggestions": []}
+}
+```
+
+`count` is the source total before client-side filters, or `null` when unknown. `returned` is the filtered number of items in this response. `next` is `null` for these commands. Part items always contain `code`, `mpn`, `description`, `manufacturer`, `package`, `category`, `stock`, `tier`, `price_1`, `url`, `datasheet`, and `min_order` (null when absent). `check` puts canary checks in `items` and `PASS|WARN|FAIL` in `meta.status`.
+
+`compare` uses the same envelope. Its `items` are `{catalog, part}` records for exact JLCPCB and LCSC matches; `meta` carries `keyword`, `jlc_assembly`, `lcsc_manual`, and the human-readable `verdict`.
+
 ### Examples
 
 ```bash
 lcsc-cli search W25Q128JVSIQ
 lcsc-cli compare CH32V003J4M6
-lcsc-cli --json search AMS1117-3.3 | jq '.[0].code'
+lcsc-cli --json search AMS1117-3.3 | jq '.items[0].code'
 lcsc-cli search "10k resistor"
 ```
 
-Use full MPNs for exact results. Generic keywords can return category suggestions instead of products; JSON then contains `keyword`, `total`, an empty `parts` array and `suggestions`.
+Use full MPNs for exact results. Generic keywords can return category suggestions instead of products. JSON always uses the standard envelope; broad terms put categories in `meta.suggestions` and leave `items` empty.
 
-`compare` accepts only exact, case-insensitive C-code or MPN matches as proof of availability. Fuzzy matches do not count. Companion failure means JLC availability is unknown, not unavailable.
+`compare` accepts only exact, case-insensitive C-code or MPN matches as proof of availability. Fuzzy matches do not count. Companion failure means JLC availability is unknown, not unavailable, and exits `1`. If the three-page LCSC search cap is reached before all results are read, `compare` exits `2` with an availability-unknown error.
 
 ## Reliability and tests
 
-Transient network errors are retried three times. Payload anomalies produce clear errors. `check` tests AMS1117-3.3 → C6186 and returns `0` PASS, `1` WARN or `2` FAIL.
+Transient network errors get three attempts total. Payload anomalies produce clear errors. `check` tests AMS1117-3.3 → C6186 and returns `0` PASS, `1` WARN or `2` FAIL.
 
 ```bash
 python3 -m unittest discover tests -v

@@ -19,35 +19,54 @@ lcsc-cli [--json] check [--timeout S]
 ```
 
 - `--json` is **global and must precede the subcommand**.
-- Exit codes: `0` success · `1` canary WARN · `2` API/payload error or canary
-  FAIL. Stderr carries `error: <message>` (and `note:` for skipped JLC side).
+- Exit codes: `0` success · `1` canary WARN or `compare` companion failure ·
+  `2` API/payload error or canary FAIL. Stderr carries `error: <message>`
+  (and `note:` for skipped JLC side).
 - `compare` needs `jlcpcb-parts-cli` on `PATH`; without it, the LCSC side
   still works and a `note:` explains the skip.
 
 ## JSON output shape
 
-`search --json` emits an array of part objects:
+All JSON commands return the unified envelope:
 
 ```json
 {
-  "code": "C6186",
-  "mpn": "AMS1117-3.3",
-  "description": "...",
-  "manufacturer": "AMS",
-  "package": "SOT-223",
-  "category": "…",
-  "stock": 250000,
-  "price_1": 0.0467,
-  "min_order": 1,
-  "url": "https://www.lcsc.com/product-detail/C6186.html",
-  "tier": "lcsc"
+  "command": "search",
+  "count": 47,
+  "returned": 10,
+  "items": [
+    {
+      "code": "C6186",
+      "mpn": "AMS1117-3.3",
+      "description": "...",
+      "manufacturer": "AMS",
+      "package": "SOT-223",
+      "category": "…",
+      "stock": 250000,
+      "tier": "lcsc",
+      "price_1": 0.0467,
+      "url": "https://www.lcsc.com/product-detail/C6186.html",
+      "datasheet": null,
+      "min_order": 1
+    }
+  ],
+  "next": null,
+  "meta": {"keyword": "AMS1117-3.3", "suggestions": []}
 }
 ```
 
-`compare --json` emits
-`{"keyword", "jlc_assembly": {"status", "available", "best", "error"?},
-"lcsc_manual": {"total", "best"}}`. `available` is `null` when the companion
-is missing or failed; fuzzy results never count as availability.
+`count` is the source total before client-side filters; `returned` is the
+filtered number of items in this response. Generic keywords leave `items` empty and put categories in
+`meta.suggestions`. `check --json` uses the same envelope, with canary
+checks in `items` and `PASS|WARN|FAIL` in `meta.status`.
+
+`compare --json` puts exact matches in `items` as `{catalog, part}` records.
+`meta` contains `keyword`, `jlc_assembly` (`status`, `available`, optional
+`error`), `lcsc_manual` (`total`), and `verdict`. `available` is `null` when
+the companion is missing or failed; fuzzy results never count as
+availability. If the three-page LCSC cap is reached before all results are
+read, `compare` exits `2` with an availability-unknown error instead of
+reporting a false no-match.
 
 ## Semantics an agent must respect
 

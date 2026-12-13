@@ -28,7 +28,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-VERSION = "1.2.0"
+VERSION = "2.0.0"
 
 API_URL = "https://wmsc.lcsc.com/ftps/wm/search/v3/global"
 
@@ -37,6 +37,10 @@ RETRY_BACKOFF_S = 2.0
 MAX_RESPONSE_BYTES = 20 * 1024 * 1024
 COMPARE_MAX_PAGES = 3
 COMPANION_TIMEOUT = 130
+PART_FIELDS = (
+    "code", "mpn", "description", "manufacturer", "package", "category",
+    "stock", "tier", "price_1", "url", "datasheet", "min_order",
+)
 
 last_warnings: list[str] = []
 
@@ -110,7 +114,7 @@ def normalize(product: dict[str, Any]) -> dict[str, Any]:
         if isinstance(stock_raw, bool):
             raise ValueError("boolean stock")
         stock = int(stock_raw) if stock_raw is not None else 0
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         _warn(f"{code or '?'}: non-numeric stockNumber {stock_raw!r}")
         stock = 0
     if stock < 0:
@@ -121,7 +125,7 @@ def normalize(product: dict[str, Any]) -> dict[str, Any]:
         if isinstance(min_order_raw, bool):
             raise ValueError("boolean minimum")
         min_order = int(min_order_raw) if min_order_raw is not None else None
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         _warn(f"{code or '?'}: non-numeric minBuyNumber {min_order_raw!r}")
         min_order = None
     if min_order is not None and min_order < 0:
@@ -134,11 +138,11 @@ def normalize(product: dict[str, Any]) -> dict[str, Any]:
         "package": _text(product.get("encapStandard")),
         "category": _text(product.get("catalogName")),
         "stock": stock,
-        "price_1": _first_price(product.get("productPriceList")),
-        "min_order": min_order,
-        "url": f"https://www.lcsc.com/product-detail/{safe_code}.html" if safe_code else None,
-        # LCSC has no JLC-style tier concept; keep field for uniform output.
         "tier": "lcsc",
+        "price_1": _first_price(product.get("productPriceList")),
+        "url": f"https://www.lcsc.com/product-detail/{safe_code}.html" if safe_code else None,
+        "datasheet": None,
+        "min_order": min_order,
     }
 
 
@@ -200,7 +204,7 @@ def _request_once(body: dict[str, Any], timeout: float) -> dict[str, Any]:
     total = result.get("totalCount")
     try:
         total = int(total) if total is not None else len(items)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         _warn(f"non-numeric totalCount {total!r}")
         total = len(items)
     suggestions = []
@@ -213,7 +217,7 @@ def _request_once(body: dict[str, Any], timeout: float) -> dict[str, Any]:
             n = entry.get("productNum")
             try:
                 n = int(n) if n is not None else None
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 n = None
             if name:
                 suggestions.append(
@@ -358,19 +362,37 @@ def _show_warnings() -> None:
         print(f"warning: {warning}", file=sys.stderr)
 
 
-def print_parts(parts: list[dict], as_json: bool) -> None:
-    if as_json:
-        print(json.dumps(parts, indent=2, ensure_ascii=False))
-        return
+def emit_json(
+    command: str,
+    items: list[dict],
+    *,
+    count: int | None = None,
+    next_page: str | None = None,
+    meta: dict[str, Any] | None = None,
+) -> None:
+    payload = {
+        "command": command,
+        "count": count,
+        "returned": len(items),
+        "items": items,
+        "next": next_page,
+    }
+    if meta:
+        payload["meta"] = meta
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+
+
+def print_parts(parts: list[dict]) -> None:
     if not parts:
         print("No results.")
         return
-    print(f"{'CODE':<10}{'MPN':<34}{'PKG':<16}{'STOCK':>11}  {'PRICE@1':<9} "
+    print(f"{'TIER':<10}{'CODE':<10}{'MPN':<32}{'PKG':<16}{'STOCK':>11}  {'PRICE@1':<9} "
           f"{'MIN':>5}  DESCRIPTION")
     for p in parts:
         label = (p["mpn"] or "")[:30]
         desc = (p["description"] or "")[:45]
-        print(f"{p['code'] or '-':<10}{label:<34}{(p['package'] or '-')[:15]:<16}"
+        tier = TIER_LABELS.get(p["tier"], p["tier"])
+        print(f"{tier:<10}{p['code'] or '-':<10}{label:<32}{(p['package'] or '-')[:15]:<16}"
               f"{p['stock']:>11,}  {fmt_price(p['price_1']):<9} "
               f"{str(p['min_order'] if p['min_order'] is not None else '-'):>5}  {desc}")
     print(f"\n{len(parts)} part(s). Buy at lcsc.com; solder manually.")
@@ -385,18 +407,8 @@ def cmd_search(args: argparse.Namespace) -> int:
     parts.sort(key=sort_key)
     parts = parts[: args.limit]
     if args.json:
-        # Backward-compatible: a plain part array when there are parts
-        # (contract documented in SKILL.md/README). Only the empty +
-        # generic-keyword case emits an object carrying suggestions.
-        if parts or not suggestions:
-            print(json.dumps(parts, indent=2, ensure_ascii=False))
-        else:
-            print(json.dumps({
-                "keyword": args.keyword,
-                "total": total,
-                "parts": [],
-                "suggestions": suggestions,
-            }, indent=2, ensure_ascii=False))
+        emit_json("search", parts, count=total,
+                  meta={"keyword": args.keyword, "suggestions": suggestions})
         return 0
     if not parts and suggestions:
         print(f"LCSC total: {total:,} — no exact match for "
@@ -410,9 +422,8 @@ def cmd_search(args: argparse.Namespace) -> int:
         print("Refine with a specific MPN or value+package "
               "(e.g. 'LM358', '0603 10kOhm 1%').")
         return 0
-    if not args.json:
-        print(f"LCSC total: {total}")
-    print_parts(parts, args.json)
+    print(f"LCSC total: {total}")
+    print_parts(parts)
     return 0
 
 
@@ -469,6 +480,10 @@ def jlc_search(keyword: str) -> tuple[list[dict], str, str | None]:
             print(f"note: JLC comparison failed: {error}", file=sys.stderr)
             return [], "error", error
         data = json.loads(out.stdout)
+        if isinstance(data, dict):
+            if data.get("command") != "info" or not isinstance(data.get("items"), list):
+                raise ValueError("companion returned an invalid info envelope")
+            data = data["items"]
         if not isinstance(data, list) or any(not _valid_jlc_part(part) for part in data):
             raise ValueError("companion returned invalid JSON part data")
         return data, "ok", None
@@ -476,6 +491,10 @@ def jlc_search(keyword: str) -> tuple[list[dict], str, str | None]:
         error = _text(exc) or "unknown companion error"
         print(f"note: JLC comparison failed: {error}", file=sys.stderr)
         return [], "error", error
+
+
+def _part_item(catalog: str, part: dict) -> dict:
+    return {"catalog": catalog, "part": {field: part.get(field) for field in PART_FIELDS}}
 
 
 def cmd_compare(args: argparse.Namespace) -> int:
@@ -486,23 +505,40 @@ def cmd_compare(args: argparse.Namespace) -> int:
         lcsc_parts.extend(page_parts)
         if page * 50 >= lcsc_total or not page_parts:
             break
+    else:
+        raise PayloadError(
+            f"LCSC compare hit the {COMPARE_MAX_PAGES * 50}-result cap; "
+            "availability unknown"
+        )
     exact_lcsc = _exact_parts(lcsc_parts, args.keyword)
     exact_lcsc.sort(key=sort_key)
 
     jlc_parts, jlc_status, jlc_error = jlc_search(args.keyword)
     exact_jlc = _exact_parts(jlc_parts, args.keyword)
     jlc_available = bool(exact_jlc) if jlc_status == "ok" else None
+    if jlc_status == "unavailable":
+        verdict = "JLC availability UNKNOWN — install jlcpcb-parts-cli to check"
+    elif jlc_status == "error":
+        verdict = "JLC availability UNKNOWN — companion check failed"
+    elif exact_jlc:
+        verdict = "JLC assembly possible"
+    else:
+        verdict = "NOT in JLC pool → source manually via LCSC"
     if args.json:
-        print(json.dumps({
+        items = [
+            *[_part_item("jlcpcb", part) for part in exact_jlc],
+            *[_part_item("lcsc", part) for part in exact_lcsc[:5]],
+        ]
+        emit_json("compare", items, meta={
             "keyword": args.keyword,
             "jlc_assembly": {
                 "status": jlc_status,
                 "available": jlc_available,
-                "best": exact_jlc,
                 **({"error": jlc_error} if jlc_error else {}),
             },
-            "lcsc_manual": {"total": lcsc_total, "best": exact_lcsc[:5]},
-        }, indent=2, ensure_ascii=False))
+            "lcsc_manual": {"total": lcsc_total},
+            "verdict": verdict,
+        })
         return 1 if jlc_status == "error" else 0
 
     print(f"Comparison for: {args.keyword}\n")
@@ -529,14 +565,6 @@ def cmd_compare(args: argparse.Namespace) -> int:
         print("  → order from lcsc.com and hand-solder")
     else:
         print("  nothing found")
-    if jlc_status == "unavailable":
-        verdict = "JLC availability UNKNOWN — install jlcpcb-parts-cli to check"
-    elif jlc_status == "error":
-        verdict = "JLC availability UNKNOWN — companion check failed"
-    elif exact_jlc:
-        verdict = "JLC assembly possible"
-    else:
-        verdict = "NOT in JLC pool → source manually via LCSC"
     print(f"\nVerdict: {verdict}")
     return 1 if jlc_status == "error" else 0
 
@@ -545,8 +573,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     status, checks = run_canaries(timeout=args.timeout)
     icon = {"PASS": "OK", "WARN": "WARN", "FAIL": "FAIL"}[status]
     if args.json:
-        print(json.dumps({"status": status, "checks": checks}, indent=2,
-                         ensure_ascii=False))
+        emit_json("check", checks, count=len(checks), meta={"status": status})
     else:
         print(f"LCSC API canary: {icon}")
         for c in checks:

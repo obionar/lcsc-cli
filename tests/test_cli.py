@@ -51,6 +51,7 @@ def lcsc_part(**overrides) -> dict:
         "min_order": 1,
         "url": "https://www.lcsc.com/product-detail/C1.html",
         "tier": "lcsc",
+        "datasheet": None,
     }
     part.update(overrides)
     return part
@@ -99,6 +100,14 @@ class TestNormalize(unittest.TestCase):
         self.assertTrue(
             any("non-numeric stockNumber" in w for w in client.take_warnings())
         )
+
+    def test_infinite_stock_and_minimum_degrade_without_crashing(self):
+        client.take_warnings()
+        part = client.normalize(
+            {"productCode": "C1", "stockNumber": float("inf"), "minBuyNumber": float("inf")}
+        )
+        self.assertEqual(part["stock"], 0)
+        self.assertIsNone(part["min_order"])
 
     def test_non_finite_price_and_terminal_controls_are_sanitized(self):
         part = client.normalize(
@@ -191,6 +200,7 @@ class TestErrorHandling(unittest.TestCase):
 
     def test_non_retryable_http_error_is_not_retried(self):
         error = client.urllib.error.HTTPError(client.API_URL, 404, "missing", {}, None)
+        self.addCleanup(error.close)
         with (
             mock.patch.object(
                 client.urllib.request, "urlopen", side_effect=error
@@ -241,6 +251,23 @@ class TestCompanion(unittest.TestCase):
         self.assertIn("API down", error)
         self.assertNotIn("\x1b", errors.getvalue())
 
+    def test_companion_accepts_unified_info_envelope(self):
+        completed = mock.Mock(
+            returncode=0,
+            stdout=json.dumps({"command": "info", "count": 1, "returned": 1,
+                               "items": [jlc_part()], "next": None}),
+            stderr="",
+        )
+        with (
+            mock.patch.object(client, "JLC_CLI", "/tool"),
+            mock.patch.object(client.subprocess, "run", return_value=completed),
+        ):
+            parts, status, error = client.jlc_search("PART-1")
+
+        self.assertEqual(status, "ok")
+        self.assertIsNone(error)
+        self.assertEqual(parts[0]["mpn"], "PART-1")
+
     def test_companion_uses_exact_info_with_long_enough_timeout(self):
         completed = mock.Mock(returncode=0, stdout=json.dumps([jlc_part()]), stderr="")
         with (
@@ -269,9 +296,9 @@ class TestCommands(unittest.TestCase):
 
         data = json.loads(output.getvalue())
         self.assertEqual(result, 0)
-        self.assertFalse(data["jlc_assembly"]["available"])
-        self.assertEqual(data["jlc_assembly"]["best"], [])
-        self.assertEqual(data["lcsc_manual"]["best"], [])
+        self.assertEqual(data["command"], "compare")
+        self.assertFalse(data["meta"]["jlc_assembly"]["available"])
+        self.assertEqual(data["items"], [])
 
     def test_compare_companion_failure_is_unknown_and_warn_exit(self):
         with (
@@ -283,8 +310,20 @@ class TestCommands(unittest.TestCase):
 
         data = json.loads(output.getvalue())
         self.assertEqual(result, 1)
-        self.assertIsNone(data["jlc_assembly"]["available"])
-        self.assertEqual(data["jlc_assembly"]["status"], "error")
+        self.assertIsNone(data["meta"]["jlc_assembly"]["available"])
+        self.assertEqual(data["meta"]["jlc_assembly"]["status"], "error")
+
+    def test_compare_cap_reports_unknown_instead_of_false_negative(self):
+        page = [lcsc_part(code=f"C{i}", mpn=f"PART-{i}") for i in range(50)]
+        with (
+            mock.patch.object(client, "search", return_value=(200, page)),
+            mock.patch.object(client, "jlc_search", return_value=([], "ok", None)),
+            mock.patch("sys.stderr", new_callable=StringIO) as errors,
+        ):
+            result = client.main(["--json", "compare", "TARGET"])
+
+        self.assertEqual(result, 2)
+        self.assertIn("availability unknown", errors.getvalue())
 
     def test_compare_exact_match_is_available(self):
         with (
@@ -298,8 +337,9 @@ class TestCommands(unittest.TestCase):
 
         data = json.loads(output.getvalue())
         self.assertEqual(result, 0)
-        self.assertTrue(data["jlc_assembly"]["available"])
-        self.assertEqual(data["lcsc_manual"]["best"][0]["mpn"], "PART-1")
+        self.assertTrue(data["meta"]["jlc_assembly"]["available"])
+        lcsc_items = [item for item in data["items"] if item["catalog"] == "lcsc"]
+        self.assertEqual(lcsc_items[0]["part"]["mpn"], "PART-1")
 
     def test_search_surfaces_warnings_on_stderr(self):
         raw = {"productCode": "C1", "stockNumber": "many"}
@@ -314,6 +354,20 @@ class TestCommands(unittest.TestCase):
 
         self.assertEqual(result, 0)
         self.assertIn("warning:", errors.getvalue())
+
+    def test_check_json_uses_unified_envelope(self):
+        checks = [{"name": "synthetic", "ok": True}]
+        with (
+            mock.patch.object(client, "run_canaries", return_value=("PASS", checks)),
+            mock.patch("sys.stdout", new_callable=StringIO) as out,
+        ):
+            result = client.main(["--json", "check"])
+
+        payload = json.loads(out.getvalue())
+        self.assertEqual(result, 0)
+        self.assertEqual(payload["command"], "check")
+        self.assertEqual(payload["items"], checks)
+        self.assertEqual(payload["meta"]["status"], "PASS")
 
     def test_negative_limit_is_rejected(self):
         with self.assertRaises(SystemExit):
@@ -359,10 +413,10 @@ class TestCommands(unittest.TestCase):
 
         self.assertEqual(result, 0)
         payload = json.loads(out.getvalue())
-        self.assertEqual(payload["parts"], [])
-        self.assertEqual(payload["suggestions"][0]["category"], "Resistors")
+        self.assertEqual(payload["items"], [])
+        self.assertEqual(payload["meta"]["suggestions"][0]["category"], "Resistors")
 
-    def test_exact_keyword_json_stays_plain_array(self):
+    def test_exact_keyword_json_uses_same_object_shape(self):
         fake = {
             "total": 1,
             "list": raw_list("search_ams1117.json")[:1],
@@ -376,8 +430,10 @@ class TestCommands(unittest.TestCase):
 
         self.assertEqual(result, 0)
         payload = json.loads(out.getvalue())
-        self.assertIsInstance(payload, list)
-        self.assertTrue(payload)
+        self.assertEqual(set(payload), {"command", "count", "returned", "items", "next", "meta"})
+        self.assertIsInstance(payload["items"], list)
+        self.assertTrue(payload["items"])
+        self.assertEqual(payload["meta"]["suggestions"], [])
 
 
 if __name__ == "__main__":
